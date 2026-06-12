@@ -18,6 +18,12 @@ type ChatCompletionRequest struct {
 	MaxTokens        *int           `json:"max_tokens,omitempty"`
 	PresencePenalty  *float64       `json:"presence_penalty,omitempty"`
 	FrequencyPenalty *float64       `json:"frequency_penalty,omitempty"`
+	// ReasoningEffort is forwarded from the OpenAI request. Open WebUI sends it as
+	// a native Advanced Param. Valid values: "low" | "medium" | "high" | "xhigh".
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// ContextTier is forwarded via Open WebUI custom_params. Valid values:
+	// "default" | "long_context" (for models with tiered context windows).
+	ContextTier      string         `json:"context_tier,omitempty"`
 	User             string         `json:"user,omitempty"`
 	StreamOptions    *StreamOptions `json:"stream_options,omitempty"`
 }

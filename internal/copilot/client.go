@@ -62,22 +62,67 @@ func (c *Client) CreateSession(ctx context.Context, cfg *copilot.SessionConfig) 
 	return c.inner.CreateSession(ctx, cfg)
 }
 
+// ChatOptions carries optional per-request session settings forwarded from the
+// OpenAI-compatible request body (e.g. reasoning_effort, context_tier). Empty
+// fields leave the corresponding SDK default unchanged.
+type ChatOptions struct {
+	// ReasoningEffort: "low" | "medium" | "high" | "xhigh". Empty = model default.
+	ReasoningEffort: "high" 
+	// ContextTier: "default" | "long_context". Empty = no explicit tier.
+	ContextTier: "long_context"
+}
+
 // NewChatSession creates a new Copilot chat session with common defaults.
 // This is a convenience method that both OpenAI and Ollama handlers can use
-// without depending on each other's types.
-func (c *Client) NewChatSession(ctx context.Context, model, systemMessage string, streaming bool) (*copilot.Session, error) {
+// without depending on each other's types. Optional per-request overrides
+// (reasoning effort, context tier) may be supplied via opts.
+func (c *Client) NewChatSession(ctx context.Context, model, systemMessage string, streaming bool, opts ...ChatOptions) (*copilot.Session, error) {
 	cfg := &copilot.SessionConfig{
 		Model:               model,
 		Streaming:           copilot.Bool(streaming),
 		OnPermissionRequest: copilot.PermissionHandler.ApproveAll,
 		InfiniteSessions:    &copilot.InfiniteSessionConfig{Enabled: copilot.Bool(false)},
-		AvailableTools:      []string{},
+		// Forward sub-agent streaming deltas (default true). The OpenAI streaming
+		// handler buffers each sub-agent's tokens into its own ordered block keyed
+		// by agentId, so parallel sub-agents are shown grouped (not interleaved
+		// token-by-token). Setting this false would hide sub-agent output entirely.
+		IncludeSubAgentStreamingEvents: copilot.Bool(true),
+		// AvailableTools left UNSET so the client's default mode exposes all
+		// built-in CLI tools (shell, file ops, URL fetch) for an agentic
+		// tool-use loop. (Setting it to []string{} disables all tools.)
+		// NOTE: this enables server-side shell execution inside the container.
 	}
-	if systemMessage != "" {
-		cfg.SystemMessage = &copilot.SystemMessageConfig{
-			Mode:    "replace",
-			Content: systemMessage,
+	if len(opts) > 0 {
+		if opts[0].ReasoningEffort != "" {
+			cfg.ReasoningEffort = opts[0].ReasoningEffort
 		}
+		if opts[0].ContextTier != "" {
+			cfg.ContextTier = copilot.ContextTier(opts[0].ContextTier)
+		}
+	}
+	// Always append a base instruction (plus any caller/OWUI system message).
+	// "append" keeps Copilot's managed persona + tool instructions, then adds
+	// our content (was "replace", which discarded the CLI's tool-use guidance).
+	content := baseSystemInstruction
+	if systemMessage != "" {
+		content = content + "\n\n" + systemMessage
+	}
+	cfg.SystemMessage = &copilot.SystemMessageConfig{
+		Mode:    "append",
+		Content: content,
 	}
 	return c.inner.CreateSession(ctx, cfg)
 }
+
+// baseSystemInstruction is appended to every session. It steers the agent to
+// finish multi-step work within a single response instead of dispatching
+// background/fire-and-forget sub-agents and ending the turn to "wait" for them
+// — a pattern that, in this non-interactive bridge, leaves the request with no
+// final synthesis (the model never gets re-invoked to continue).
+const baseSystemInstruction = "You are answering through a single-response API; there is no interactive " +
+	"follow-up turn. Complete the entire task within this one response. If the task " +
+	"needs research or multiple steps, do that work inline now (using your tools and " +
+	"sub-agents) and wait for each sub-agent's results before continuing. Do NOT " +
+	"dispatch background or fire-and-forget agents and then end your turn saying you " +
+	"will wait for results — you will not get another turn. Always produce the full, " +
+	"synthesized final answer before you finish."

@@ -86,11 +86,25 @@ func main() {
 	// Apply middleware: metrics first (all requests), then auth (skips exempt paths)
 	authMiddleware := middleware.Auth(cfg.APIKey, authExempt...)
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      metrics.Middleware(authMiddleware(mux)),
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 10 * time.Minute, // Long timeout for streaming
-		IdleTimeout:  120 * time.Second,
+		Addr:    ":" + cfg.Port,
+		Handler: metrics.Middleware(authMiddleware(mux)),
+		// Streaming SSE responses must NOT have an absolute write deadline.
+		// http.Server.WriteTimeout is measured from the end of the request
+		// header read and is never reset by writes — so any fixed value (this
+		// was 10m) forcibly closes the connection mid-stream once reached,
+		// capping long multi-sub-agent runs. The client (Open WebUI's aiohttp)
+		// sees the truncated chunked body as
+		// "TransferEncodingError: Not enough data to satisfy transfer length
+		// header". Heartbeats cannot prevent this. Leave WriteTimeout at 0
+		// (unlimited); the per-request wait loop + context cancellation bound
+		// the work instead.
+		//
+		// ReadHeaderTimeout still guards against slow-header (slowloris)
+		// attacks. ReadTimeout is left 0 (unlimited) because request bodies may
+		// be large base64 attachments; their size is already bounded by
+		// http.MaxBytesReader in the chat handler.
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// Start server

@@ -7,6 +7,8 @@
 # Build output
 /bin/
 /dist/
+build.log
+*.log
 
 # IDE
 .idea/

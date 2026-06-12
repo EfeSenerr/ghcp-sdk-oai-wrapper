@@ -57,6 +57,19 @@ func (s *SSEWriter) WriteDone() error {
 	return nil
 }
 
+// WriteComment writes an SSE comment line (": <text>"). Per the SSE spec,
+// comment lines are ignored by clients; used as a keep-alive heartbeat to stop
+// idle connections from being closed during long quiet periods.
+func (s *SSEWriter) WriteComment(text string) error {
+	_, err := fmt.Fprintf(s.w, ": %s\n\n", text)
+	if err != nil {
+		return fmt.Errorf("write SSE comment: %w", err)
+	}
+
+	s.flusher.Flush()
+	return nil
+}
+
 // WriteError writes an error as a JSON response (non-SSE).
 func WriteError(w http.ResponseWriter, status int, message, errType string) {
 	w.Header().Set("Content-Type", "application/json")
