@@ -64,12 +64,14 @@ func (c *Client) CreateSession(ctx context.Context, cfg *copilot.SessionConfig) 
 
 // ChatOptions carries optional per-request session settings forwarded from the
 // OpenAI-compatible request body (e.g. reasoning_effort, context_tier). Empty
-// fields leave the corresponding SDK default unchanged.
+// fields fall back to the session defaults set in NewChatSession.
 type ChatOptions struct {
-	// ReasoningEffort: "low" | "medium" | "high" | "xhigh". Empty = model default.
-	ReasoningEffort: "high" 
-	// ContextTier: "default" | "long_context". Empty = no explicit tier.
-	ContextTier: "long_context"
+	// ReasoningEffort: "low" | "medium" | "high" | "xhigh". Empty = use the
+	// session default set in NewChatSession ("high").
+	ReasoningEffort string
+	// ContextTier: "default" | "long_context". Empty = use the session default
+	// set in NewChatSession ("long_context").
+	ContextTier string
 }
 
 // NewChatSession creates a new Copilot chat session with common defaults.
@@ -87,6 +89,13 @@ func (c *Client) NewChatSession(ctx context.Context, model, systemMessage string
 		// by agentId, so parallel sub-agents are shown grouped (not interleaved
 		// token-by-token). Setting this false would hide sub-agent output entirely.
 		IncludeSubAgentStreamingEvents: copilot.Bool(true),
+		// Default every session to maximum reasoning + long context. Open WebUI
+		// does not forward reasoning_effort/context_tier in the request body, so
+		// relying on per-request overrides alone left sessions on the model
+		// default. These remain overridable below when a request does supply
+		// explicit values.
+		ReasoningEffort: "high",
+		ContextTier:     copilot.ContextTier("long_context"),
 		// AvailableTools left UNSET so the client's default mode exposes all
 		// built-in CLI tools (shell, file ops, URL fetch) for an agentic
 		// tool-use loop. (Setting it to []string{} disables all tools.)
