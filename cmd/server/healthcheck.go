@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"time"
 )
 
 // healthURL returns the local endpoint that indicates readiness for mode.
-func healthURL(port, mode string) string {
+// Wildcard and empty hosts are probed via the IPv4 loopback address.
+func healthURL(host, port, mode string) string {
 	path := "/healthz"
 	if mode == "ollama" {
 		path = "/"
 	}
-	return "http://127.0.0.1:" + port + path
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + path
 }
 
 // probeHealth reports whether url answers with a 2xx status within timeout.

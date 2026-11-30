@@ -87,8 +87,25 @@ func TestDefaultModel_Precedence(t *testing.T) {
 		t.Errorf("expected env override gpt-6-luna, got %q", cfg.DefaultModel)
 	}
 
-	cfg.ApplyFlags("", "", "claude-sonnet-5")
+	cfg.ApplyFlags("", "", "", "claude-sonnet-5")
 	if cfg.DefaultModel != "claude-sonnet-5" {
 		t.Errorf("expected flag override claude-sonnet-5, got %q", cfg.DefaultModel)
+	}
+}
+
+func TestListenAddr(t *testing.T) {
+	t.Setenv("HOST", "")
+	t.Setenv("PORT", "9090")
+	cfg := config.Load()
+	if got := cfg.ListenAddr(); got != ":9090" {
+		t.Errorf("default listen addr = %q, want :9090 (all interfaces)", got)
+	}
+	t.Setenv("HOST", "127.0.0.1")
+	if got := config.Load().ListenAddr(); got != "127.0.0.1:9090" {
+		t.Errorf("HOST listen addr = %q", got)
+	}
+	cfg.ApplyFlags("::1", "", "", "")
+	if got := cfg.ListenAddr(); got != "[::1]:9090" {
+		t.Errorf("--host listen addr = %q", got)
 	}
 }

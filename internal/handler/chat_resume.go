@@ -14,6 +14,7 @@ import (
 	wrapper "github.com/olohmann/ghcp-sdk-oai-wrapper/internal/copilot"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/metrics"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
+	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/observe"
 )
 
 // handleToolResumeNonStreaming runs turn-2 of an OpenAI tool-calling exchange
@@ -42,6 +43,8 @@ func handleToolResumeNonStreaming(ctx context.Context, w http.ResponseWriter, re
 			registry.discard(session)
 		}
 	}()
+	observe.From(ctx).MarkToolResume()
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	if err := updateToolDeclarations(ctx, session, req); err != nil {
 		logger.Error("failed to update session tools", "error", err)
@@ -156,6 +159,8 @@ func handleToolResumeStreaming(ctx context.Context, w http.ResponseWriter, regis
 			registry.discard(session)
 		}
 	}()
+	observe.From(ctx).MarkToolResume()
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	if err := updateToolDeclarations(ctx, session, req); err != nil {
 		logger.Error("failed to update session tools", "error", err)

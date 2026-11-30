@@ -12,6 +12,7 @@ import (
 
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/metrics"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
+	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/observe"
 )
 
 const completionTimeout = 5 * time.Minute
@@ -71,7 +72,7 @@ func (s *completionState) failResponse(ctx context.Context, w http.ResponseWrite
 		if detail.Code == nil {
 			detail.Code = err.ProviderErrorCode
 		}
-		writeCompletionError(w, sse, status, detail, logger)
+		writeCompletionError(ctx, w, sse, status, detail, logger)
 		return true
 	}
 	if ctx.Err() != nil {
@@ -102,10 +103,15 @@ func writeCompletionOperationError(ctx context.Context, w http.ResponseWriter, s
 		message = "chat completion timed out"
 		code = oai.StringPtr("completion_timeout")
 	}
-	writeCompletionError(w, sse, status, oai.ErrorDetail{Message: message, Type: "server_error", Code: code}, logger)
+	writeCompletionError(ctx, w, sse, status, oai.ErrorDetail{Message: message, Type: "server_error", Code: code}, logger)
 }
 
-func writeCompletionError(w http.ResponseWriter, sse *oai.SSEWriter, status int, detail oai.ErrorDetail, logger *slog.Logger) {
+func writeCompletionError(ctx context.Context, w http.ResponseWriter, sse *oai.SSEWriter, status int, detail oai.ErrorDetail, logger *slog.Logger) {
+	errType := detail.Type
+	if detail.Code != nil && *detail.Code != "" {
+		errType = *detail.Code
+	}
+	observe.From(ctx).Error(errType, detail.Message)
 	response := oai.ErrorResponse{Error: detail}
 	if sse == nil {
 		oai.WriteJSON(w, status, response)

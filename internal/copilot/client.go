@@ -41,6 +41,7 @@ type Client struct {
 	disabledMCP []string
 	// defaultModel is used for requests that do not name a model.
 	defaultModel string
+	health       healthCache
 }
 
 // NewClient creates a new Copilot SDK client wrapper.
@@ -212,6 +213,7 @@ func (c *Client) ListModels(ctx context.Context) ([]copilot.ModelInfo, error) {
 			ids = append(ids, m.ID)
 		}
 		metrics.SetKnownModels(ids)
+		c.setModelCount(len(ids))
 	}
 	return models, err
 }

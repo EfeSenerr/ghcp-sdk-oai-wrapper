@@ -15,6 +15,7 @@ import (
 
 	wrapper "github.com/olohmann/ghcp-sdk-oai-wrapper/internal/copilot"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/metrics"
+	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/observe"
 )
 
 const maxRequestBodySize = 50 * 1024 * 1024 // 50 MB
@@ -35,6 +36,7 @@ func Chat(client *wrapper.Client, logger *slog.Logger) http.HandlerFunc {
 		}
 
 		req.Model = client.ResolveModel(req.Model)
+		observe.From(r.Context()).SetRequest(req.Model, req.IsStreaming(), "")
 		if req.Model == "" {
 			WriteError(w, http.StatusBadRequest, "model is required")
 			return
@@ -75,6 +77,7 @@ func handleChatNonStreaming(ctx context.Context, w http.ResponseWriter, client *
 		return
 	}
 	defer client.ReleaseSession(session)
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	sendCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -126,6 +129,7 @@ func handleChatStreaming(ctx context.Context, w http.ResponseWriter, client *wra
 		return
 	}
 	defer client.ReleaseSession(session)
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	ndjson, err := NewNDJSONWriter(w)
 	if err != nil {

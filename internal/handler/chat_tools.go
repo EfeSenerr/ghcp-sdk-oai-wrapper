@@ -12,6 +12,7 @@ import (
 
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/metrics"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
+	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/observe"
 )
 
 // toolEmitDebounce is how long to wait after the first intercepted tool request
@@ -41,6 +42,7 @@ func handleToolEmitNonStreaming(ctx context.Context, w http.ResponseWriter, clie
 		return
 	}
 	metrics.RecordImageAttachments(len(attachments))
+	observe.From(ctx).SetAttachments(len(attachments))
 
 	// The session is parked (kept alive) between turn-1 and turn-2, so it must
 	// outlive this HTTP request: create and drive it with a detached context.
@@ -60,6 +62,7 @@ func handleToolEmitNonStreaming(ctx context.Context, w http.ResponseWriter, clie
 			client.ReleaseSession(session)
 		}
 	}()
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	var mu sync.Mutex
 	var events []*copilot.ExternalToolRequestedData
@@ -158,6 +161,7 @@ func handleToolEmitStreaming(ctx context.Context, w http.ResponseWriter, client 
 		return
 	}
 	metrics.RecordImageAttachments(len(attachments))
+	observe.From(ctx).SetAttachments(len(attachments))
 
 	sse, err := oai.NewSSEWriter(w)
 	if err != nil {
@@ -185,6 +189,7 @@ func handleToolEmitStreaming(ctx context.Context, w http.ResponseWriter, client 
 			client.ReleaseSession(session)
 		}
 	}()
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	completionID := oai.NewCompletionID()
 	created := oai.NowUnix()

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -9,8 +10,16 @@ import (
 
 // Config holds the application configuration.
 type Config struct {
+	// Host is the interface the HTTP server binds to. Empty binds all
+	// interfaces; use 127.0.0.1 to accept only local clients.
+	Host string
 	// Port is the HTTP server listen port.
 	Port string
+	// AdminAddr is the loopback host:port of the optional admin API. The admin
+	// API is enabled only when both AdminAddr and AdminToken are set.
+	AdminAddr string
+	// AdminToken is the bearer token required by the admin API.
+	AdminToken string
 	// APIKey is the optional Bearer token for authenticating API requests.
 	// If empty, authentication is disabled.
 	APIKey string
@@ -40,7 +49,10 @@ const DefaultModel = "claude-haiku-5.5"
 // Load reads configuration from environment variables.
 func Load() *Config {
 	return &Config{
+		Host:                 os.Getenv("HOST"),
 		Port:                 envOrDefault("PORT", "8080"),
+		AdminAddr:            os.Getenv("ADMIN_ADDR"),
+		AdminToken:           os.Getenv("ADMIN_TOKEN"),
 		APIKey:               os.Getenv("API_KEY"),
 		LogLevel:             strings.ToLower(envOrDefault("LOG_LEVEL", "info")),
 		CopilotCLIPath:       os.Getenv("COPILOT_CLI_PATH"),
@@ -53,7 +65,10 @@ func Load() *Config {
 }
 
 // ApplyFlags overrides configuration with CLI flag values (if non-empty).
-func (c *Config) ApplyFlags(flagPort, flagMode, flagDefaultModel string) {
+func (c *Config) ApplyFlags(flagHost, flagPort, flagMode, flagDefaultModel string) {
+	if flagHost != "" {
+		c.Host = flagHost
+	}
 	if flagDefaultModel != "" {
 		c.DefaultModel = flagDefaultModel
 	}
@@ -63,6 +78,11 @@ func (c *Config) ApplyFlags(flagPort, flagMode, flagDefaultModel string) {
 	if flagMode != "" {
 		c.Mode = strings.ToLower(flagMode)
 	}
+}
+
+// ListenAddr returns the host:port the HTTP server binds to.
+func (c *Config) ListenAddr() string {
+	return net.JoinHostPort(c.Host, c.Port)
 }
 
 func envOrDefault(key, fallback string) string {

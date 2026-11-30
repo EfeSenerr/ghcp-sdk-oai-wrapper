@@ -107,6 +107,15 @@ func (r *ToolSessionRegistry) take(token string, reasoningEffort *string) (*park
 }
 
 // len reports the number of currently parked sessions (used by tests).
+// Len reports the number of currently parked tool sessions. A nil registry
+// (Ollama mode) has none.
+func (r *ToolSessionRegistry) Len() int {
+	if r == nil {
+		return 0
+	}
+	return r.len()
+}
+
 func (r *ToolSessionRegistry) len() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

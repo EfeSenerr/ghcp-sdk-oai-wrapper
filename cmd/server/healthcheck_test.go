@@ -8,11 +8,17 @@ import (
 )
 
 func TestHealthURL(t *testing.T) {
-	if got := healthURL("8080", "openai"); got != "http://127.0.0.1:8080/healthz" {
-		t.Errorf("openai health URL = %q", got)
-	}
-	if got := healthURL("11434", "ollama"); got != "http://127.0.0.1:11434/" {
-		t.Errorf("ollama health URL = %q", got)
+	for _, c := range []struct{ host, port, mode, want string }{
+		{"", "8080", "openai", "http://127.0.0.1:8080/healthz"},
+		{"", "11434", "ollama", "http://127.0.0.1:11434/"},
+		{"0.0.0.0", "8080", "openai", "http://127.0.0.1:8080/healthz"},
+		{"::", "8080", "openai", "http://127.0.0.1:8080/healthz"},
+		{"127.0.0.1", "9090", "openai", "http://127.0.0.1:9090/healthz"},
+		{"::1", "9090", "openai", "http://[::1]:9090/healthz"},
+	} {
+		if got := healthURL(c.host, c.port, c.mode); got != c.want {
+			t.Errorf("healthURL(%q,%q,%q) = %q, want %q", c.host, c.port, c.mode, got, c.want)
+		}
 	}
 }
 

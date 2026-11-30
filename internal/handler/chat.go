@@ -17,6 +17,7 @@ import (
 
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/metrics"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
+	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/observe"
 )
 
 const maxRequestBodySize = 50 * 1024 * 1024 // 50 MB
@@ -47,6 +48,7 @@ func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *s
 		}
 
 		req.Model = client.ResolveModel(req.Model)
+		observe.From(r.Context()).SetRequest(req.Model, req.Stream, requestedReasoningEffort(&req))
 		if req.Model == "" {
 			oai.WriteError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
 			return
@@ -175,6 +177,7 @@ func handleNonStreaming(ctx context.Context, w http.ResponseWriter, client chatC
 		return
 	}
 	metrics.RecordImageAttachments(len(attachments))
+	observe.From(ctx).SetAttachments(len(attachments))
 
 	prompt := buildPrompt(req.Messages)
 	session, err := createSession(ctx, client, req, false, nil)
@@ -185,6 +188,7 @@ func handleNonStreaming(ctx context.Context, w http.ResponseWriter, client chatC
 		return
 	}
 	defer client.ReleaseSession(session)
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	sendCtx, cancel := context.WithTimeout(ctx, completionTimeout)
 	defer cancel()
@@ -246,6 +250,7 @@ func handleStreaming(ctx context.Context, w http.ResponseWriter, client chatClie
 		return
 	}
 	metrics.RecordImageAttachments(len(attachments))
+	observe.From(ctx).SetAttachments(len(attachments))
 
 	sse, err := oai.NewSSEWriter(w)
 	if err != nil {
@@ -264,6 +269,7 @@ func handleStreaming(ctx context.Context, w http.ResponseWriter, client chatClie
 		return
 	}
 	defer client.ReleaseSession(session)
+	defer observe.WatchSession(observe.From(ctx), session)()
 
 	completionID := oai.NewCompletionID()
 	created := oai.NowUnix()
