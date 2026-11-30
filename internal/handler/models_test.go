@@ -194,3 +194,24 @@ func TestModels_ContextWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestModels_DisplayName(t *testing.T) {
+	client := modelListClient{models: []copilot.ModelInfo{
+		{ID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5"},
+		{ID: "unnamed"},
+	}}
+	rec := httptest.NewRecorder()
+	Models(client, silentLogger()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	var body struct {
+		Data []map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if string(body.Data[0]["name"]) != `"Claude Sonnet 5.5"` {
+		t.Errorf("name = %s", body.Data[0]["name"])
+	}
+	if _, present := body.Data[1]["name"]; present {
+		t.Error("empty SDK name must be omitted, not synthesized")
+	}
+}

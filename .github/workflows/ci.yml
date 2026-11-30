@@ -122,3 +122,27 @@ jobs:
         if: always()
         with:
           sarif_file: trivy-results.sarif
+
+  macos-app:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Test GHCPCore
+        run: swift test --package-path macos/GHCPCore
+
+      - name: Build app (unsigned)
+        run: macos/scripts/build-app.sh
+
+      - name: Smoke-test bundled helpers
+        run: |
+          APP="macos/build/Copilot Model Bridge.app/Contents/Helpers"
+          "$APP/ghcp-server" --version
+          codesign --verify --strict "$APP/copilot"

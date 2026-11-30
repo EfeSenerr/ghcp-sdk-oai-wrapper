@@ -19,6 +19,7 @@ streaming, tool calling, vision, reasoning effort, and file attachments.
 [Features](#-features) ·
 [Configuration](#%EF%B8%8F-configuration) ·
 [API guide](#-api-guide) ·
+[macOS app](#-copilot-model-bridge-for-macos) ·
 [Raycast](#-raycast) ·
 [Deploy](#-deploy) ·
 [Operations](#-operations)
@@ -49,6 +50,7 @@ OpenAI SDK · Raycast · LangChain · Open WebUI · curl          Ollama clients
 | 📇 **Rich model catalog** | `/v1/models` exposes `context_window`, `supports_vision`, and the reasoning capabilities reported by the SDK. |
 | 🔐 **Auth** | Optional bearer-token API auth, plus headless Copilot auth through `GITHUB_TOKEN`. |
 | 📈 **Observability** | Prometheus `/metrics`, structured JSON logs (`log/slog`), and `/healthz`. |
+| 🍏 **Copilot Model Bridge for macOS** | Run the proxy locally from the menu bar (unofficial, not affiliated with GitHub), with live request activity, Copilot sign-in and quota status, and an optional Raycast integration. |
 | 📦 **Hardened delivery** | Distroless multi-arch image, cosign signatures, SLSA provenance, SBOM, and a Helm chart. |
 | 🪶 **Lean** | Go stdlib plus the Copilot SDK only; no web frameworks. Every request uses a fresh, isolated Copilot session. |
 
@@ -109,6 +111,7 @@ Use `GET /v1/models` to list the model IDs available to your Copilot account.
 
 | Variable | Flag | Default | Description |
 |---|---|---|---|
+| `HOST` | `--host` | *(all interfaces)* | Listen address, e.g. `127.0.0.1` for local clients only |
 | `PORT` | `--port` | `8080` | HTTP listen port |
 | `MODE` | `--mode` | `openai` | API surface: `openai` or `ollama` |
 | `DEFAULT_MODEL` | `--default-model` | `claude-haiku-5.5` | Model used when a request omits `model` |
@@ -118,11 +121,16 @@ Use `GET /v1/models` to list the model IDs available to your Copilot account.
 | `LOG_LEVEL` | | `info` | `debug`, `info`, `warn`, or `error` |
 | `TOOL_SESSION_TTL` | | `10m` | How long a parked tool session waits for the client's tool results |
 | `TOOL_SESSION_MAX_PARKED` | | `256` | Maximum number of concurrently parked tool sessions; the oldest is evicted first |
+| `ADMIN_ADDR` | | *(disabled)* | Loopback `host:port` for the [admin API](docs/admin-api.md) (`127.0.0.1:0` picks a free port) |
+| `ADMIN_TOKEN` | | *(empty)* | Bearer token for the admin API; required together with `ADMIN_ADDR` |
 
 Flags override environment variables. Additional commands:
 
 - `--version` prints the version.
 - `--healthcheck` probes the local health endpoint and exits with `0` when healthy.
+
+If the listen address is already in use, the server exits with status `3` before it starts the
+Copilot runtime.
 
 ## 📖 API guide
 
@@ -230,6 +238,7 @@ format:
 
 | Field | Meaning |
 |---|---|
+| `name` | Display name from the SDK, e.g. "Claude Sonnet 5.5"; omitted when not reported |
 | `context_window` | Total context limit in tokens; omitted when the SDK does not report one |
 | `supports_vision` | Image input support; always present |
 | `supports_reasoning_effort` | Whether `reasoning_effort` is accepted |
@@ -251,6 +260,49 @@ Values are never inferred from model names or vendor defaults.
   without a `finish_reason`.
 
 </details>
+
+## 🍏 Copilot Model Bridge for macOS
+
+**Copilot Model Bridge** runs the proxy on your Mac from the menu bar. You don't need Docker or a token: it uses your own GitHub Copilot sign-in. Website: **[copilot-model-bridge.lohmann.io](https://copilot-model-bridge.lohmann.io/)**.
+
+<p align="center"><img src="docs/images/popover-light.png" width="380" alt="Copilot Model Bridge menu bar popover showing server status, Copilot quota and recent requests"></p>
+
+```bash
+brew install --cask olohmann/tap/copilot-model-bridge
+```
+
+You can also download `CopilotModelBridge-<version>-arm64.dmg` from the [latest release](https://github.com/olohmann/ghcp-sdk-oai-wrapper/releases/latest). It is signed with a Developer ID and notarized by Apple, and requires Apple Silicon and macOS 27 or later.
+
+**Updates:** the app checks for new versions daily with [Sparkle](https://sparkle-project.org) (EdDSA-signed updates from GitHub releases). Use **⋯ → Check for Updates…**, or turn automatic checks off in **Settings → General**. Homebrew installs update the same way.
+
+| | |
+|---|---|
+| 🟢 **At a glance** | Status icon with an in-flight counter, your Copilot account, premium-request quota, and the base URL to copy |
+| 📜 **Live activity** | Recent requests with client (Raycast, OpenAI SDK, curl, …), model, latency, time to first token, tool calls, tokens, and errors, plus an Activity window with filters, per-model latency (p50/p95), and health details |
+| 🔐 **Local by design** | Listens on `127.0.0.1` only. It bundles GitHub's signed Copilot CLI unchanged and uses your `copilot login` credentials, never an inherited `GITHUB_TOKEN` |
+| 🙈 **Private** | Activity is request metadata held in memory. Prompts, responses, and tool arguments are never recorded |
+| 🔄 **Up to date** | Signed, notarized releases with automatic Sparkle updates |
+| ⚙️ **Settings** | Port, OpenAI or Ollama mode, default model, log level, optional client API key (stored in the Keychain), launch at login, and notifications for crashes, sign-out, and low quota |
+
+**First run:** if Copilot Model Bridge shows *Not signed in*, click **Sign In…**. Terminal opens and runs the bundled `copilot login`; afterwards, click **Refresh**. Point clients at `http://127.0.0.1:8080/v1`.
+
+**Server log:** `~/Library/Logs/CopilotModelBridge/server.log`.
+
+**Uninstall:** quit Copilot Model Bridge and delete the app. `brew uninstall --zap --cask copilot-model-bridge` also removes logs and preferences.
+
+### Optional Raycast integration
+
+If Raycast is installed, you can enable the integration in **Settings → Integrations**. It is **off by default**. While it is off, Copilot Model Bridge never reads or writes Raycast's files. While it is on:
+
+- **Sync to Raycast…** adds or updates Copilot Model Bridge's own provider, **"GitHub Copilot (local)"** (`id: ghcp-local`), in `~/.config/raycast/ai/providers.yaml`.
+  - It builds the provider from the live catalog: every model, with context window, vision, and reasoning, and with tools enabled.
+  - First it shows the model changes and a diff. Nothing is written until you confirm.
+  - It saves a backup and writes the file atomically. If the file changed since the preview, it refuses to write.
+  - Only Copilot Model Bridge's marked block is changed. Your other providers are left untouched.
+- When the catalog changes, Copilot Model Bridge shows that the provider is *out of date*. It never syncs on its own.
+- **Copy Snippet** gives you the YAML to paste yourself.
+- When you turn the integration off, you can either remove Copilot Model Bridge's provider (after another diff) or keep it.
+- Raycast's default models for AI Chat, Quick AI, and AI Commands are set in Raycast Settings → AI.
 
 ## 🪄 Raycast
 
@@ -282,7 +334,8 @@ providers:
 ```
 
 Populate each model from your deployment's `/v1/models` output, and enable abilities only when
-the catalog confirms them. Raycast watches the file and reloads it automatically.
+the catalog confirms them. Raycast watches the file and reloads it automatically. On a Mac, the
+[Copilot Model Bridge app](#optional-raycast-integration) can generate and maintain a local provider for you.
 
 ## 🚢 Deploy
 
@@ -397,6 +450,8 @@ make test        # unit tests (stdlib testing + httptest)
 make lint        # go vet
 make test-e2e    # live integration tests; requires an authenticated Copilot CLI
 E2E_MODEL=<model-id> make test-e2e
+make mac-test    # GHCPCore Swift tests
+make mac-app     # build "macos/build/Copilot Model Bridge.app" (set DEVELOPER_ID to sign)
 make help        # all targets
 ```
 
@@ -409,6 +464,9 @@ internal/oai/            OpenAI types and SSE writer
 internal/ollama/         Self-contained Ollama API: types, NDJSON, handlers
 internal/middleware/     Bearer-token auth
 internal/metrics/        Prometheus metrics and middleware
+internal/observe/        In-memory activity recorder (metadata only) and event bus
+internal/admin/          Loopback admin API for the macOS app
+macos/                   Copilot Model Bridge.app (SwiftUI, target GHCP) · GHCPCore package · build/sign/notarize scripts
 test/e2e/                Build-tagged end-to-end tests
 charts/                  Helm chart
 ```
@@ -420,6 +478,7 @@ charts/                  Helm chart
   - Commit-identity checks
   - Helm lint
   - Docker build, smoke test, and Trivy scan
+  - macOS app: GHCPCore tests and an unsigned build on the `xcode-27` runner
 - **Release** (`release.yml`) runs when you push a `v*` tag, such as
   `git tag v1.2.3 && git push origin v1.2.3`.
   - Validate the build.
@@ -427,6 +486,9 @@ charts/                  Helm chart
   - Publish them as a GitHub Release with checksums.
   - All artifacts share the tag's version. Docker tags are `1.2.3`, `1.2`, `1`, and
     `sha-<commit>`.
+  - The macOS app is signed and notarized locally. After the release is published, run
+    `macos/scripts/release.sh 1.2.3` to attach the DMG, the Sparkle update, and `appcast.xml`,
+    and to update the Homebrew cask. See [docs/macos-release.md](docs/macos-release.md).
 
 ## 📄 License
 

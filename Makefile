@@ -6,7 +6,7 @@ MAIN_PKG := ./cmd/server
 VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build install uninstall test test-e2e vet lint clean run docker-build help
+.PHONY: all build install uninstall test test-e2e vet lint clean run docker-build mac-test mac-app mac-dmg mac-release mac-release-dry help
 
 all: build ## Build the binary (default)
 
@@ -42,6 +42,22 @@ run: build ## Build and run the server
 
 docker-build: ## Build Docker image (use VERSION=x.y.z to set version)
 	docker build --build-arg VERSION=$(VERSION) -t $(BINARY_NAME):$(VERSION) .
+
+mac-test: ## Run the macOS app's GHCPCore tests
+	swift test --package-path macos/GHCPCore
+
+mac-app: ## Build GHCP.app into macos/build (DEVELOPER_ID/TEAM_ID to sign)
+	VERSION=$(VERSION) macos/scripts/build-app.sh
+
+mac-dmg: mac-app ## Package (and, with credentials, notarize) the DMG
+	VERSION=$(VERSION) macos/scripts/package-dmg.sh
+
+mac-release: ## Sign, notarize and publish the macOS app for an existing release (VERSION=x.y.z)
+	@case "$(VERSION)" in dev|"") echo "usage: make mac-release VERSION=x.y.z" >&2; exit 1;; esac
+	macos/scripts/release.sh $(VERSION)
+
+mac-release-dry: ## Dry run of mac-release (VERSION=x.y.z, default 0.0.0): no notarization or uploads
+	macos/scripts/release.sh $(if $(filter dev,$(VERSION)),0.0.0,$(VERSION)) --dry-run
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'

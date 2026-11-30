@@ -20,6 +20,9 @@ type Config struct {
 	AdminAddr string
 	// AdminToken is the bearer token required by the admin API.
 	AdminToken string
+	// ExitWithParent shuts the server down when its parent process exits, so
+	// a supervising app never leaves an orphaned server holding the port.
+	ExitWithParent bool
 	// APIKey is the optional Bearer token for authenticating API requests.
 	// If empty, authentication is disabled.
 	APIKey string
@@ -53,6 +56,7 @@ func Load() *Config {
 		Port:                 envOrDefault("PORT", "8080"),
 		AdminAddr:            os.Getenv("ADMIN_ADDR"),
 		AdminToken:           os.Getenv("ADMIN_TOKEN"),
+		ExitWithParent:       os.Getenv("EXIT_WITH_PARENT") == "true",
 		APIKey:               os.Getenv("API_KEY"),
 		LogLevel:             strings.ToLower(envOrDefault("LOG_LEVEL", "info")),
 		CopilotCLIPath:       os.Getenv("COPILOT_CLI_PATH"),

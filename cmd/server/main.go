@@ -31,6 +31,8 @@ import (
 var version = "dev"
 
 func main() {
+	// Captured first: the parent may already be gone once startup finishes.
+	parentPID := os.Getppid()
 	// Handle --version and --healthcheck before flag parsing (exit immediately).
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println(version)
@@ -169,6 +171,9 @@ func main() {
 	// Graceful shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	if cfg.ExitWithParent {
+		go watchParent(parentPID, quit, logger)
+	}
 	sig := <-quit
 	logger.Info("shutting down", "signal", sig.String())
 
@@ -203,4 +208,20 @@ func listenOrExit(addr string, logger *slog.Logger) net.Listener {
 		os.Exit(1)
 	}
 	return ln
+}
+
+// watchParent requests shutdown once the original parent process is gone
+// (the process is then re-parented, changing its parent PID).
+func watchParent(ppid int, quit chan<- os.Signal, logger *slog.Logger) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		// Re-parenting to launchd (PID 1) also means the supervisor is gone.
+		if current := os.Getppid(); current != ppid || current == 1 {
+			logger.Warn("parent process exited; shutting down", "parent_pid", ppid)
+			quit <- syscall.SIGTERM
+			return
+		}
+		<-ticker.C
+	}
 }

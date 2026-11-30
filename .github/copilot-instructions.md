@@ -26,7 +26,7 @@ go test -tags e2e -v -run TestChatCompletions_Streaming -timeout 10m ./test/e2e/
 ./server --default-model gpt-6-luna  # Model used when a request omits one (default claude-haiku-5.5)
 ```
 
-CLI flags override their corresponding environment variables (`MODE`, `PORT`, `DEFAULT_MODEL`).
+CLI flags override their corresponding environment variables (`HOST`, `MODE`, `PORT`, `DEFAULT_MODEL`).
 
 ## Architecture
 
@@ -48,6 +48,10 @@ Each chat completion request creates and destroys its own `copilot.Session` — 
 - `internal/middleware` — Bearer token auth with configurable exempt paths. API-format-agnostic (no dependency on `oai` or `ollama`).
 - `internal/config` — Configuration via environment variables, with CLI flag overrides via `ApplyFlags()`.
 - `internal/metrics` — Prometheus HTTP and Copilot metrics. Normalizes paths for both OpenAI and Ollama endpoints.
+- `internal/observe` — API-agnostic, in-memory activity recorder (metadata only — never prompts, responses or tool arguments), per-request `Tracker` in the request context, SDK session watcher, and non-blocking event bus. Used by both `handler` and `ollama`.
+- `internal/admin` — Loopback-only, token-protected admin API (`/admin/v1/*`) for the macOS app; enabled only when `ADMIN_ADDR` and `ADMIN_TOKEN` are both set. See `docs/admin-api.md`.
+- `macos/` — Copilot Model Bridge.app: SwiftUI menu bar app (`GHCP/`), testable logic in the `GHCPCore` Swift package (admin client, SSE parser, Raycast `providers.yaml` editing), XcodeGen `project.yml`, and build/sign/notarize/release scripts. Sparkle 2 auto-updates (feed: latest release `appcast.xml`). The Raycast integration is opt-in and must never touch Raycast files while disabled. Releases: tag → release.yml → local `macos/scripts/release.sh X.Y.Z` (see `docs/macos-release.md`).
+- `site/` — landing page for copilot-model-bridge.lohmann.io, deployed by `.github/workflows/pages.yml`; validate with `bash scripts/build-site.sh <empty-dir>`.
 
 ## Conventions
 
@@ -58,5 +62,5 @@ Each chat completion request creates and destroys its own `copilot.Session` — 
 - **Package isolation**: `internal/ollama` must not import `internal/oai` or `internal/handler` and vice versa. Shared logic lives in `internal/copilot` (e.g., `NewChatSession`).
 - **E2E tests are build-tag gated** with `//go:build e2e`. They spin up the real server binary and require an authenticated Copilot CLI.
 - **Unit tests** use stdlib `testing` + `httptest` only. No test frameworks.
-- **Configuration** is environment-variable-based (PORT, API_KEY, LOG_LEVEL, COPILOT_CLI_PATH, MODE, DEFAULT_MODEL). CLI flags (`--port`, `--mode`, `--default-model`) override env vars.
+- **Configuration** is environment-variable-based (HOST, PORT, API_KEY, LOG_LEVEL, COPILOT_CLI_PATH, MODE, DEFAULT_MODEL, ADMIN_ADDR, ADMIN_TOKEN). CLI flags (`--host`, `--port`, `--mode`, `--default-model`) override env vars.
 - **Commit identity**: commit with the locally configured git identity. Never set or override `user.name`/`user.email` (no `git config user.*`, `git -c user.email=…`, `--author`, or `GIT_AUTHOR_*`/`GIT_COMMITTER_*`). Never invent emails like `<login>@users.noreply.github.com` or `@example.com` — GitHub attributes legacy noreply addresses to whoever owns that login. CI rejects such commits.

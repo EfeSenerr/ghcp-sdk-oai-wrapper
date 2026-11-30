@@ -1,8 +1,12 @@
 package main
 
 import (
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -47,5 +51,18 @@ func TestProbeHealth(t *testing.T) {
 	srv.Close()
 	if probeHealth(closed+"/healthz", time.Second) {
 		t.Error("unreachable server must be unhealthy")
+	}
+}
+
+func TestWatchParentSignalsWhenReparented(t *testing.T) {
+	quit := make(chan os.Signal, 1)
+	go watchParent(-1, quit, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	select {
+	case sig := <-quit:
+		if sig != syscall.SIGTERM {
+			t.Fatalf("signal = %v, want SIGTERM", sig)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchParent did not request shutdown after the parent changed")
 	}
 }

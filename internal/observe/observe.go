@@ -375,11 +375,11 @@ func (t *Tracker) update(fn func(r *Record) bool) {
 		t.mu.Unlock()
 		return
 	}
-	publish := fn(&t.r)
-	snap := t.copyLocked()
-	t.mu.Unlock()
-	if publish {
-		t.rec.publish(EventUpdated, snap)
+	// Publish while holding t.mu so a tracker's events can never be
+	// reordered relative to Finish.
+	defer t.mu.Unlock()
+	if fn(&t.r) {
+		t.rec.publish(EventUpdated, t.copyLocked())
 	}
 }
 
@@ -480,9 +480,8 @@ func (t *Tracker) Finish(status int, cancelled bool) {
 	default:
 		r.Outcome = OutcomeSuccess
 	}
-	snap := t.copyLocked()
-	t.mu.Unlock()
-	t.rec.finish(snap)
+	defer t.mu.Unlock()
+	t.rec.finish(t.copyLocked())
 }
 
 type trackerKey struct{}

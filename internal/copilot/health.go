@@ -50,11 +50,12 @@ type healthCache struct {
 // is true or no snapshot exists yet.
 func (c *Client) Health(ctx context.Context, refresh bool) Health {
 	c.health.mu.Lock()
-	cached := c.health.snapshot
-	c.health.mu.Unlock()
-	if cached != nil && !refresh {
-		return *cached
+	if c.health.snapshot != nil && !refresh {
+		h := *c.health.snapshot
+		c.health.mu.Unlock()
+		return h
 	}
+	c.health.mu.Unlock()
 	return c.refreshHealth(ctx)
 }
 
@@ -77,7 +78,8 @@ func (c *Client) StartHealthMonitor(ctx context.Context, interval time.Duration)
 }
 
 func (c *Client) refreshHealth(ctx context.Context) Health {
-	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	// The result is cached, so a caller's cancellation must not poison it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), healthTimeout)
 	defer cancel()
 	h := Health{CheckedAt: time.Now()}
 
@@ -117,7 +119,8 @@ func (c *Client) refreshHealth(ctx context.Context) Health {
 
 	c.health.mu.Lock()
 	h.ModelCount = c.health.modelCount
-	c.health.snapshot = &h
+	stored := h
+	c.health.snapshot = &stored
 	c.health.mu.Unlock()
 	return h
 }

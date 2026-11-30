@@ -246,6 +246,7 @@ type ModelObject struct {
 	Object                    string   `json:"object"`
 	Created                   int64    `json:"created"`
 	OwnedBy                   string   `json:"owned_by"`
+	Name                      string   `json:"name,omitempty"`
 	ContextWindow             *int     `json:"context_window,omitempty"`
 	SupportsVision            bool     `json:"supports_vision"`
 	SupportsReasoningEffort   bool     `json:"supports_reasoning_effort"`

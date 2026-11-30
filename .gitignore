@@ -26,3 +26,6 @@ vendor/
 .env
 .env.local
 PowerShellEditorServices.json
+
+# Python bytecode
+__pycache__/

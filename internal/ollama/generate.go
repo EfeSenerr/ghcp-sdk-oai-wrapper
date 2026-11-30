@@ -187,6 +187,7 @@ func handleGenerateStreaming(ctx context.Context, w http.ResponseWriter, client 
 	if err != nil {
 		logger.Error("failed to send message", "error", err)
 		metrics.RecordCompletion(req.Model, true, "error", time.Since(start))
+		observe.From(ctx).Error("server_error", "failed to get completion: "+err.Error())
 		once.Do(func() { close(done) })
 		return
 	}
@@ -201,6 +202,7 @@ func handleGenerateStreaming(ctx context.Context, w http.ResponseWriter, client 
 			"write_errors", writeErrors.Load(),
 		)
 	case <-time.After(5 * time.Minute):
+		observe.From(ctx).Error("completion_timeout", "chat completion timed out")
 		logger.Warn("streaming timeout reached",
 			"elapsed", time.Since(start).String(),
 			"got_delta", gotDelta.Load(),

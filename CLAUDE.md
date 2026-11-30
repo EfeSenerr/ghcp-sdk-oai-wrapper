@@ -40,6 +40,10 @@ Both modes share the same Copilot SDK backend via `internal/copilot.Client.NewCh
 - Zero external frameworks (stdlib + Copilot SDK only)
 - Handlers are factory functions returning `http.HandlerFunc`
 - Structured logging with `log/slog` (JSON output)
-- Configuration via env vars; CLI flags (`--port`, `--mode`, `--default-model`) override env vars
+- Configuration via env vars; CLI flags (`--host`, `--port`, `--mode`, `--default-model`) override env vars
+- `internal/observe` records request metadata only (never prompts/responses/tool arguments); `internal/admin` is loopback-only and requires both `ADMIN_ADDR` and `ADMIN_TOKEN`
+- macOS app "Copilot Model Bridge" lives in `macos/` (SwiftUI + `GHCPCore` package, XcodeGen, Sparkle updates). Run `make mac-test`; the Raycast integration is opt-in and must not read/write Raycast files while disabled
+- macOS release is local, after the tag's release.yml run: `macos/scripts/release.sh X.Y.Z` (signs, notarizes, uploads DMG/zip/appcast, updates `olohmann/homebrew-tap`). Never ship a tag without running it, or Sparkle's latest appcast disappears. See `docs/macos-release.md`
+- Landing page: `site/` → GitHub Pages (`pages.yml`), domain copilot-model-bridge.lohmann.io; screenshots via `macos/scripts/render-screenshots.sh`
 - Requests without a `model` use `DEFAULT_MODEL` (default `claude-haiku-5.5`)
 - Docker runtime image: distroless `gcr.io/distroless/cc-debian13` (glibc required by the Copilot CLI native binary; Alpine/musl does NOT work). The CLI's native binary is extracted from `@github/copilot-linux-<arch>` at build time; the image has no Node.js, npm, or shell. Health checks use `/server --healthcheck`.

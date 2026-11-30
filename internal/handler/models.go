@@ -36,6 +36,7 @@ func Models(client modelLister, logger *slog.Logger) http.HandlerFunc {
 				Object:                    "model",
 				Created:                   oai.NowUnix(),
 				OwnedBy:                   "github-copilot",
+				Name:                      m.Name,
 				ContextWindow:             m.Capabilities.Limits.MaxContextWindowTokens,
 				SupportsVision:            m.Capabilities.Supports.Vision,
 				SupportsReasoningEffort:   m.Capabilities.Supports.ReasoningEffort,
