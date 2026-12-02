@@ -25,7 +25,7 @@ const maxRequestBodySize = 50 * 1024 * 1024 // 50 MB
 type chatClient interface {
 	modelLister
 	ResolveModel(string) string
-	NewChatSessionWithTools(context.Context, string, string, bool, []copilot.Tool, string) (*copilot.Session, error)
+	NewChatSessionWithTools(context.Context, string, string, bool, []copilot.Tool, string, string) (*copilot.Session, error)
 	ReleaseSession(*copilot.Session)
 }
 
@@ -48,6 +48,7 @@ func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *s
 		}
 
 		req.Model = client.ResolveModel(req.Model)
+		dropAutoModelKnobs(&req, logger)
 		observe.From(r.Context()).SetRequest(req.Model, req.Stream, requestedReasoningEffort(&req))
 		if req.Model == "" {
 			oai.WriteError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
@@ -55,6 +56,10 @@ func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *s
 		}
 		if len(req.Messages) == 0 {
 			oai.WriteError(w, http.StatusBadRequest, "messages is required", "invalid_request_error")
+			return
+		}
+		if err := validateContextTier(&req); err != nil {
+			oai.WriteError(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
 			return
 		}
 
@@ -383,7 +388,7 @@ func handleStreaming(ctx context.Context, w http.ResponseWriter, client chatClie
 
 func createSession(ctx context.Context, client chatClient, req *oai.ChatCompletionRequest, streaming bool, tools []copilot.Tool) (*copilot.Session, error) {
 	sysMsg := extractSystemMessage(req.Messages)
-	return client.NewChatSessionWithTools(ctx, req.Model, sysMsg, streaming, tools, requestedReasoningEffort(req))
+	return client.NewChatSessionWithTools(ctx, req.Model, sysMsg, streaming, tools, requestedReasoningEffort(req), req.ContextTier)
 }
 
 // extractAttachments scans all messages for `image_url` and `file` content

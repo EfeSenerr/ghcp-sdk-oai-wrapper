@@ -23,6 +23,9 @@ type ChatCompletionRequest struct {
 	StreamOptions    *StreamOptions `json:"stream_options,omitempty"`
 	Tools            []Tool         `json:"tools,omitempty"`
 	ToolChoice       any            `json:"tool_choice,omitempty"`
+	// ContextTier selects a context window tier ("default" | "long_context")
+	// for models that offer one. Open WebUI forwards it via custom_params.
+	ContextTier string `json:"context_tier,omitempty"`
 }
 
 // Tool represents a tool the model may call (OpenAI function-calling schema).

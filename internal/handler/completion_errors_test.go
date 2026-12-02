@@ -25,7 +25,7 @@ func (c *completionEventClient) ResolveModel(model string) string { return model
 func (c *completionEventClient) ListModels(context.Context) ([]copilot.ModelInfo, error) {
 	return nil, nil
 }
-func (c *completionEventClient) NewChatSessionWithTools(ctx context.Context, _ string, _ string, _ bool, _ []copilot.Tool, _ string) (*copilot.Session, error) {
+func (c *completionEventClient) NewChatSessionWithTools(ctx context.Context, _ string, _ string, _ bool, _ []copilot.Tool, _ string, _ string) (*copilot.Session, error) {
 	if c.stallCreate {
 		select {
 		case <-ctx.Done():

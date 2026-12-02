@@ -4,12 +4,43 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
+	copilot "github.com/github/copilot-sdk/go"
+
+	wrapper "github.com/olohmann/ghcp-sdk-oai-wrapper/internal/copilot"
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
 )
 
 var errInvalidReasoningEffort = errors.New("invalid reasoning_effort")
+
+var errInvalidContextTier = errors.New("invalid context_tier")
+
+// dropAutoModelKnobs clears reasoning_effort and context_tier for Copilot's
+// "auto" model router, which rejects both at session creation. Clients such as
+// Open WebUI may send a globally configured effort with every model, so the
+// values are ignored rather than rejected.
+func dropAutoModelKnobs(req *oai.ChatCompletionRequest, logger *slog.Logger) {
+	if !wrapper.IsAutoModel(req.Model) {
+		return
+	}
+	if (req.ReasoningEffort != nil || req.ContextTier != "") && logger != nil {
+		logger.Info("ignoring reasoning_effort/context_tier for the auto model",
+			"reasoning_effort", requestedReasoningEffort(req), "context_tier", req.ContextTier)
+	}
+	req.ReasoningEffort = nil
+	req.ContextTier = ""
+}
+
+func validateContextTier(req *oai.ChatCompletionRequest) error {
+	switch copilot.ContextTier(req.ContextTier) {
+	case "", copilot.ContextTierDefault, copilot.ContextTierLongContext:
+		return nil
+	}
+	return fmt.Errorf("%w: %q (supported: %q, %q)", errInvalidContextTier, req.ContextTier,
+		copilot.ContextTierDefault, copilot.ContextTierLongContext)
+}
 
 func requestedReasoningEffort(req *oai.ChatCompletionRequest) string {
 	if req.ReasoningEffort == nil {

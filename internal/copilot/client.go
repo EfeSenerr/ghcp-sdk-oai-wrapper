@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -227,16 +228,83 @@ func (c *Client) CreateSession(ctx context.Context, cfg *copilot.SessionConfig) 
 // This is a convenience method that both OpenAI and Ollama handlers can use
 // without depending on each other's types.
 func (c *Client) NewChatSession(ctx context.Context, model, systemMessage string, streaming bool) (*copilot.Session, error) {
-	return c.NewChatSessionWithTools(ctx, model, systemMessage, streaming, nil, "")
+	return c.NewChatSessionWithTools(ctx, model, systemMessage, streaming, nil, "", "")
 }
 
 // NewChatSessionWithTools is like NewChatSession but also exposes caller-defined
 // tools to the model. When tools is non-empty, only those tools are made
 // available (built-in agentic tools stay disabled); when it is empty the
-// behavior is identical to NewChatSession. Empty reasoningEffort keeps the
-// model's default.
-func (c *Client) NewChatSessionWithTools(ctx context.Context, model, systemMessage string, streaming bool, tools []copilot.Tool, reasoningEffort string) (*copilot.Session, error) {
-	return c.inner.CreateSession(ctx, c.chatSessionConfig(model, systemMessage, streaming, tools, reasoningEffort))
+// session runs in agentic mode with the CLI's built-in tools (see
+// chatSessionConfig). Empty reasoningEffort / contextTier fall back to the
+// model-aware defaults applied by applyModelDefaults.
+func (c *Client) NewChatSessionWithTools(ctx context.Context, model, systemMessage string, streaming bool, tools []copilot.Tool, reasoningEffort, contextTier string) (*copilot.Session, error) {
+	cfg := c.chatSessionConfig(model, systemMessage, streaming, tools, reasoningEffort)
+	c.applyModelDefaults(ctx, cfg, contextTier)
+	return c.inner.CreateSession(ctx, cfg)
+}
+
+// Session defaults applied when a request does not choose its own values.
+// Open WebUI does not forward reasoning_effort / context_tier unless the user
+// sets them explicitly, so without defaults sessions ran on model defaults.
+const (
+	DefaultReasoningEffort = "high"
+	DefaultContextTier     = string(copilot.ContextTierLongContext)
+)
+
+// IsAutoModel reports whether model is Copilot's automatic model router, which
+// rejects both reasoning effort and context tier at session creation
+// ("Reasoning effort is not supported when using the \"auto\" model.").
+func IsAutoModel(model string) bool {
+	return strings.EqualFold(strings.TrimSpace(model), "auto")
+}
+
+// applyModelDefaults fills in the reasoning effort and context tier defaults
+// using the (SDK-cached) model catalog, so a value is only ever sent to a model
+// that advertises support for it. Explicit reasoning efforts were already
+// validated by the HTTP handler and are kept as-is. The "auto" model never
+// receives either knob.
+func (c *Client) applyModelDefaults(ctx context.Context, cfg *copilot.SessionConfig, contextTier string) {
+	if IsAutoModel(cfg.Model) {
+		cfg.ReasoningEffort = ""
+		cfg.ContextTier = ""
+		return
+	}
+	info, ok := c.lookupModel(ctx, cfg.Model)
+	if cfg.ReasoningEffort == "" && ok && info.Capabilities.Supports.ReasoningEffort &&
+		slices.Contains(info.SupportedReasoningEfforts, DefaultReasoningEffort) {
+		cfg.ReasoningEffort = DefaultReasoningEffort
+	}
+	if contextTier == "" {
+		contextTier = DefaultContextTier
+	}
+	// Only models with a long-context price tier accept a tier selection;
+	// single-tier models keep their only (default) window.
+	if ok && modelHasLongContextTier(info) {
+		cfg.ContextTier = copilot.ContextTier(contextTier)
+	}
+}
+
+func (c *Client) lookupModel(ctx context.Context, model string) (copilot.ModelInfo, bool) {
+	if c == nil || c.inner == nil || model == "" {
+		return copilot.ModelInfo{}, false
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	models, err := c.ListModels(lookupCtx)
+	if err != nil {
+		c.logger.Warn("model catalog unavailable; session defaults not applied", "model", model, "error", err)
+		return copilot.ModelInfo{}, false
+	}
+	for _, m := range models {
+		if m.ID == model {
+			return m, true
+		}
+	}
+	return copilot.ModelInfo{}, false
+}
+
+func modelHasLongContextTier(info copilot.ModelInfo) bool {
+	return info.Billing != nil && info.Billing.TokenPrices != nil && info.Billing.TokenPrices.LongContext != nil
 }
 
 func (c *Client) chatSessionConfig(model, systemMessage string, streaming bool, tools []copilot.Tool, reasoningEffort string) *copilot.SessionConfig {
@@ -246,8 +314,13 @@ func (c *Client) chatSessionConfig(model, systemMessage string, streaming bool, 
 		Streaming:           copilot.Bool(streaming),
 		OnPermissionRequest: copilot.PermissionHandler.ApproveAll,
 		InfiniteSessions:    &copilot.InfiniteSessionConfig{Enabled: copilot.Bool(false)},
-		AvailableTools:      []string{},
-		WorkingDirectory:    c.workDir,
+		// AvailableTools is left nil (all built-in CLI tools: shell, file ops,
+		// web fetch, sub-agents) unless the caller supplies its own tools below.
+		// NOTE: this enables server-side shell execution inside the container.
+		WorkingDirectory: c.workDir,
+		// Forward sub-agent events (tagged with AgentID) so the streaming
+		// handler can group each sub-agent's output into its own dropdown.
+		IncludeSubAgentStreamingEvents: copilot.Bool(true),
 
 		// One-shot chat sessions need none of the CLI's agentic context. These
 		// mirror the SDK's ModeEmpty defaults (which we cannot use because it
@@ -277,7 +350,19 @@ func (c *Client) chatSessionConfig(model, systemMessage string, streaming bool, 
 		cfg.Tools = tools
 		cfg.AvailableTools = names
 	}
-	if systemMessage != "" {
+	if len(tools) == 0 {
+		// Agentic mode: "append" keeps Copilot's managed persona and built-in
+		// tool instructions (which "replace" discards, hurting tool use) and
+		// adds our base instruction plus any caller system message.
+		content := baseSystemInstruction
+		if systemMessage != "" {
+			content += "\n\n" + systemMessage
+		}
+		cfg.SystemMessage = &copilot.SystemMessageConfig{
+			Mode:    "append",
+			Content: content,
+		}
+	} else if systemMessage != "" {
 		cfg.SystemMessage = &copilot.SystemMessageConfig{
 			Mode:    "replace",
 			Content: systemMessage,
@@ -294,6 +379,19 @@ func (c *Client) chatSessionConfig(model, systemMessage string, streaming bool, 
 	}
 	return cfg
 }
+
+// baseSystemInstruction is appended to every agentic session. It steers the
+// agent to finish multi-step work within a single response instead of
+// dispatching background sub-agents and ending the turn to "wait" for them —
+// in this non-interactive bridge the model never gets another turn, so that
+// pattern leaves the request without a final synthesis.
+const baseSystemInstruction = "You are answering through a single-response API; there is no interactive " +
+	"follow-up turn. Complete the entire task within this one response. If the task " +
+	"needs research or multiple steps, do that work inline now (using your tools and " +
+	"sub-agents) and wait for each sub-agent's results before continuing. Do NOT " +
+	"dispatch background or fire-and-forget agents and then end your turn saying you " +
+	"will wait for results — you will not get another turn. Always produce the full, " +
+	"synthesized final answer before you finish."
 
 // UpdateSessionTools replaces caller-provided tools and their allowlist before
 // a parked agent loop resumes. Runtime built-in and MCP tools remain disabled.

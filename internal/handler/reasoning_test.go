@@ -22,6 +22,7 @@ type reasoningTestClient struct {
 	createCalls int
 	model       string
 	effort      string
+	contextTier string
 	streaming   bool
 	tools       []copilot.Tool
 }
@@ -38,9 +39,9 @@ func (c *reasoningTestClient) ListModels(context.Context) ([]copilot.ModelInfo, 
 	return c.models, c.listErr
 }
 
-func (c *reasoningTestClient) NewChatSessionWithTools(_ context.Context, model, _ string, streaming bool, tools []copilot.Tool, effort string) (*copilot.Session, error) {
+func (c *reasoningTestClient) NewChatSessionWithTools(_ context.Context, model, _ string, streaming bool, tools []copilot.Tool, effort, contextTier string) (*copilot.Session, error) {
 	c.createCalls++
-	c.model, c.effort, c.streaming, c.tools = model, effort, streaming, tools
+	c.model, c.effort, c.streaming, c.tools, c.contextTier = model, effort, streaming, tools, contextTier
 	// Stop before a live SDK session is needed.
 	return nil, errors.New("test session creation stopped")
 }
@@ -231,6 +232,62 @@ func TestChatCompletions_ReasoningEffortResumeMismatch(t *testing.T) {
 			}
 			if entry.reasoningEffort != "high" {
 				t.Errorf("original effort changed to %q", entry.reasoningEffort)
+			}
+		})
+	}
+}
+
+func TestChatCompletions_AutoModelDropsKnobs(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", streaming), func(t *testing.T) {
+			// auto rejects effort and tier; they are ignored without a catalog lookup.
+			client := &reasoningTestClient{listErr: errors.New("metadata must not be queried for auto")}
+			payload := map[string]any{
+				"model":            "auto",
+				"messages":         []map[string]string{{"role": "user", "content": "hello"}},
+				"reasoning_effort": "xhigh",
+				"context_tier":     "long_context",
+				"stream":           streaming,
+			}
+			rec := httptest.NewRecorder()
+			ChatCompletions(client, nil, silentLogger()).ServeHTTP(rec, reasoningTestRequest(t, payload))
+			if client.createCalls != 1 {
+				t.Fatalf("session not created: %d %s", rec.Code, rec.Body.String())
+			}
+			if client.effort != "" || client.contextTier != "" || client.listCalls != 0 {
+				t.Errorf("auto received effort %q tier %q (lookups %d)", client.effort, client.contextTier, client.listCalls)
+			}
+		})
+	}
+}
+
+func TestChatCompletions_ContextTier(t *testing.T) {
+	tests := []struct {
+		tier       string
+		wantStatus int
+	}{
+		{tier: "long_context"},
+		{tier: "default"},
+		{tier: "huge", wantStatus: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.tier, func(t *testing.T) {
+			client := &reasoningTestClient{}
+			payload := map[string]any{
+				"model":        "reasoning-model",
+				"messages":     []map[string]string{{"role": "user", "content": "hello"}},
+				"context_tier": tt.tier,
+			}
+			rec := httptest.NewRecorder()
+			ChatCompletions(client, nil, silentLogger()).ServeHTTP(rec, reasoningTestRequest(t, payload))
+			if tt.wantStatus != 0 {
+				if rec.Code != tt.wantStatus || client.createCalls != 0 {
+					t.Fatalf("status = %d, sessions = %d: %s", rec.Code, client.createCalls, rec.Body.String())
+				}
+				return
+			}
+			if client.createCalls != 1 || client.contextTier != tt.tier {
+				t.Fatalf("tier %q not forwarded (got %q)", tt.tier, client.contextTier)
 			}
 		})
 	}

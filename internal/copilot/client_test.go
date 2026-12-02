@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/github/copilot-sdk/go"
+	"github.com/github/copilot-sdk/go/rpc"
 )
 
 func TestMain(m *testing.M) {
@@ -116,6 +118,63 @@ func TestChatSessionConfig_ReasoningEffort(t *testing.T) {
 				if cfg.Tools[i].Name != tool.Name || cfg.AvailableTools[i] != tool.Name {
 					t.Errorf("caller tool %q not available", tool.Name)
 				}
+			}
+		})
+	}
+}
+
+func TestChatSessionConfig_AgenticWithoutCallerTools(t *testing.T) {
+	client := &Client{workDir: t.TempDir()}
+	cfg := client.chatSessionConfig("test-model", "be brief", true, nil, "")
+	if cfg.AvailableTools != nil {
+		t.Errorf("built-in tools must stay enabled (nil allowlist), got %v", cfg.AvailableTools)
+	}
+	if cfg.IncludeSubAgentStreamingEvents == nil || !*cfg.IncludeSubAgentStreamingEvents {
+		t.Error("sub-agent streaming events must be forwarded")
+	}
+	if cfg.SystemMessage == nil || cfg.SystemMessage.Mode != "append" {
+		t.Fatalf("system message must append to the Copilot prompt: %+v", cfg.SystemMessage)
+	}
+	if !strings.HasPrefix(cfg.SystemMessage.Content, baseSystemInstruction) || !strings.HasSuffix(cfg.SystemMessage.Content, "\n\nbe brief") {
+		t.Errorf("unexpected appended content: %q", cfg.SystemMessage.Content)
+	}
+
+	withTools := client.chatSessionConfig("test-model", "be brief", true, []sdk.Tool{{Name: "lookup"}}, "")
+	if withTools.SystemMessage.Mode != "replace" || withTools.SystemMessage.Content != "be brief" {
+		t.Errorf("caller-tool sessions keep the replace prompt: %+v", withTools.SystemMessage)
+	}
+}
+
+func TestApplyModelDefaults(t *testing.T) {
+	longContext := &sdk.ModelBilling{TokenPrices: &rpc.ModelBillingTokenPrices{LongContext: &rpc.ModelBillingTokenPricesLongContext{}}}
+	models := []sdk.ModelInfo{
+		{ID: "tiered", Billing: longContext, Capabilities: sdk.ModelCapabilities{Supports: sdk.ModelSupports{ReasoningEffort: true}}, SupportedReasoningEfforts: []string{"low", "medium", "high"}},
+		{ID: "no-high", Capabilities: sdk.ModelCapabilities{Supports: sdk.ModelSupports{ReasoningEffort: true}}, SupportedReasoningEfforts: []string{"low", "medium"}},
+		{ID: "plain"},
+	}
+	client := &Client{
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		inner:  sdk.NewClient(&sdk.ClientOptions{OnListModels: func(context.Context) ([]sdk.ModelInfo, error) { return models, nil }}),
+	}
+	tests := []struct {
+		model, effort, tier  string
+		wantEffort, wantTier string
+	}{
+		{model: "tiered", wantEffort: "high", wantTier: "long_context"},
+		{model: "tiered", effort: "low", tier: "default", wantEffort: "low", wantTier: "default"},
+		{model: "no-high"},
+		{model: "no-high", effort: "medium", wantEffort: "medium"},
+		{model: "plain", tier: "long_context"},
+		{model: "unknown"},
+		{model: "auto", effort: "high", tier: "long_context"},
+		{model: "Auto", effort: "high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model+"/"+tt.effort+"/"+tt.tier, func(t *testing.T) {
+			cfg := &sdk.SessionConfig{Model: tt.model, ReasoningEffort: tt.effort}
+			client.applyModelDefaults(context.Background(), cfg, tt.tier)
+			if cfg.ReasoningEffort != tt.wantEffort || string(cfg.ContextTier) != tt.wantTier {
+				t.Errorf("got effort %q tier %q, want %q / %q", cfg.ReasoningEffort, cfg.ContextTier, tt.wantEffort, tt.wantTier)
 			}
 		})
 	}
