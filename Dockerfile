@@ -33,31 +33,28 @@ RUN case "${TARGETARCH}" in \
     esac \
     && npm pack --silent "@github/copilot-linux-${arch}@${COPILOT_CLI_VERSION}" \
     && tar -xzf github-copilot-linux-*.tgz package/copilot \
-    && install -m 0755 package/copilot /cli/copilot \
-    && mkdir -p /cli/home/copilot \
-    && printf '%s\n' \
-        'root:x:0:0:root:/root:/sbin/nologin' \
-        'nobody:x:65534:65534:nobody:/nonexistent:/sbin/nologin' \
-        'nonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin' \
-        'copilot:x:1000:1000:copilot:/home/copilot:/sbin/nologin' > /cli/passwd \
-    && printf '%s\n' \
-        'root:x:0:' 'nobody:x:65534:' 'nonroot:x:65532:' 'copilot:x:1000:' > /cli/group
+    && install -m 0755 package/copilot /cli/copilot
 
-# Distroless glibc runtime (libc, libstdc++, libgcc, CA certificates) with no
-# shell or package manager. The Copilot CLI binary requires glibc; musl-based
-# images such as Alpine do not work.
-FROM gcr.io/distroless/cc-debian13@sha256:e8343d4a7da8bb210df0c3ea29de38bbadbba6c773bed0cd8bde506fca3a5c44
+# Runtime: Debian slim with a shell instead of upstream's distroless image.
+# This fork enables the Copilot CLI's built-in agentic tools, and its shell
+# tool needs bash (plus common utilities) inside the container. node:22-slim
+# matches the previously deployed runtime, so tools that call node/npm keep
+# working; git and wget are likewise available to the agent.
+FROM node:22-slim
 
-COPY --from=cli /cli/passwd /etc/passwd
-COPY --from=cli /cli/group /etc/group
-COPY --from=cli --chown=1000:1000 /cli/home/copilot /home/copilot
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends ca-certificates git wget \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
 COPY --from=cli /cli/copilot /usr/local/bin/copilot
 COPY --from=builder /server /server
 
-# uid/gid 1000 matches the Helm chart's securityContext.runAsUser.
-USER 1000:1000
-ENV HOME=/home/copilot \
+# The image's node user is uid/gid 1000, matching the Helm chart's
+# securityContext.runAsUser.
+USER node
+ENV HOME=/home/node \
     COPILOT_CLI_PATH=/usr/local/bin/copilot
+WORKDIR /home/node
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

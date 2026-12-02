@@ -341,6 +341,12 @@ the catalog confirms them. Raycast watches the file and reloads it automatically
 
 ### 🐳 Docker
 
+> **Fork note (EfeSenerr):** this fork's `Dockerfile` uses `node:22-slim` (with bash, git,
+> wget) as the runtime instead of distroless, because the fork enables the Copilot CLI's
+> built-in agentic tools and the shell tool needs a shell inside the container. The image
+> runs as the `node` user (uid/gid `1000`, `HOME=/home/node`). The published upstream image
+> below is unaffected.
+
 `ghcr.io/olohmann/ghcp-sdk-oai-wrapper` is a multi-arch image (`linux/amd64`, `linux/arm64`)
 built on **distroless** `gcr.io/distroless/cc-debian13`.
 

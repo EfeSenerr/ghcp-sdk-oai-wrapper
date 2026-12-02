@@ -1,0 +1,10 @@
+.git
+.github
+.vscode
+.env
+.env.*
+macos
+site
+docs
+*.md
+*.log
