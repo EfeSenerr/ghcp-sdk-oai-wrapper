@@ -240,6 +240,10 @@ func (c *Client) NewChatSession(ctx context.Context, model, systemMessage string
 func (c *Client) NewChatSessionWithTools(ctx context.Context, model, systemMessage string, streaming bool, tools []copilot.Tool, reasoningEffort, contextTier string) (*copilot.Session, error) {
 	cfg := c.chatSessionConfig(model, systemMessage, streaming, tools, reasoningEffort)
 	c.applyModelDefaults(ctx, cfg, contextTier)
+	if c.logger != nil {
+		c.logger.Debug("creating chat session", "model", cfg.Model, "reasoning_effort", cfg.ReasoningEffort,
+			"context_tier", string(cfg.ContextTier), "caller_tools", len(tools))
+	}
 	return c.inner.CreateSession(ctx, cfg)
 }
 
