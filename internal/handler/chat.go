@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -63,7 +64,14 @@ func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *s
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), completionTimeout)
+		// Agentic streams (built-in tools, sub-agents) may run far longer than a
+		// plain completion; handleStreaming bounds them with an inactivity
+		// watchdog and streamAbsoluteMax instead of completionTimeout.
+		timeout := completionTimeout
+		if req.Stream && !hasToolResults(req.Messages) && !requestHasTools(&req) {
+			timeout = streamAbsoluteMax + time.Minute
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		r = r.WithContext(ctx)
 
@@ -282,84 +290,150 @@ func handleStreaming(ctx context.Context, w http.ResponseWriter, client chatClie
 	state := newCompletionState()
 	var gotDelta atomic.Bool
 	var writeErrors atomic.Int64
+	heartbeat, idleTimeout, idleCheckEvery, absoluteMax := streamHeartbeatInterval, streamIdleTimeout, streamIdleCheckInterval, streamAbsoluteMax
 
-	// Send the initial chunk with role
-	if err := sse.WriteEvent(oai.ChatCompletionChunk{
-		ID:      completionID,
-		Object:  "chat.completion.chunk",
-		Created: created,
-		Model:   req.Model,
-		Choices: []oai.Choice{
-			{
-				Index: 0,
-				Delta: &oai.DeltaMessage{Role: "assistant"},
-			},
-		},
-	}); err != nil {
-		writeErrors.Add(1)
-		logger.Debug("SSE write error (initial chunk)", "error", err)
+	// mu serializes the SDK callback, the heartbeat and the wait loop: every
+	// SSE write and all renderer state below are guarded by it.
+	var mu sync.Mutex
+	finished := false // a terminal chunk + [DONE] (or an error) was written
+	// lastWrite tracks SSE writes (for the heartbeat); lastActivity tracks SDK
+	// events (for the inactivity watchdog), so heartbeats cannot mask a stall.
+	var lastWrite, lastActivity atomic.Int64
+	lastWrite.Store(time.Now().UnixNano())
+	lastActivity.Store(time.Now().UnixNano())
+
+	writeChunk := func(delta *oai.DeltaMessage, finishReason *string) {
+		if err := sse.WriteEvent(oai.ChatCompletionChunk{
+			ID:      completionID,
+			Object:  "chat.completion.chunk",
+			Created: created,
+			Model:   req.Model,
+			Choices: []oai.Choice{{Index: 0, Delta: delta, FinishReason: finishReason}},
+		}); err != nil {
+			writeErrors.Add(1)
+			logger.Debug("SSE write error", "error", err)
+		}
+		lastWrite.Store(time.Now().UnixNano())
+	}
+	emit := func(text string) {
+		if text != "" {
+			writeChunk(&oai.DeltaMessage{Content: &text}, nil)
+		}
+	}
+	render := newStreamRenderer(emit)
+	// finishStream flushes pending sub-agent dropdowns and terminates the
+	// stream exactly once. Caller must hold mu.
+	finishStream := func(note string) bool {
+		if finished {
+			return false
+		}
+		render.flushAll()
+		if note != "" {
+			emit("\n\n_" + note + "_\n\n")
+		}
+		writeChunk(&oai.DeltaMessage{}, oai.StringPtr("stop"))
+		_ = sse.WriteDone()
+		finished = true
+		return true
 	}
 
+	// Send the initial chunk with role
+	writeChunk(&oai.DeltaMessage{Role: "assistant"}, nil)
+
+	// Auto-continue: if the main agent dispatched sub-agents and then ended its
+	// turn without synthesizing, the wait loop sends one follow-up in the same
+	// session (which still holds the sub-agent results) instead of finishing.
+	const maxContinues = 1
+	continues := 0
+	continueCh := make(chan struct{}, 1)
+
 	unsubscribe := session.On(func(event copilot.SessionEvent) {
-		if state.failed() {
+		mu.Lock()
+		defer mu.Unlock()
+		lastActivity.Store(time.Now().UnixNano())
+		if finished || state.failed() {
 			return
+		}
+		agentID := ""
+		if event.AgentID != nil {
+			agentID = *event.AgentID
 		}
 		switch d := event.Data.(type) {
 		case *copilot.SessionErrorData:
 			state.fail(event, d)
 		case *copilot.AssistantMessageDeltaData:
-			gotDelta.Store(true)
-			if d.DeltaContent != "" {
-				delta := d.DeltaContent
-				if err := sse.WriteEvent(oai.ChatCompletionChunk{
-					ID:      completionID,
-					Object:  "chat.completion.chunk",
-					Created: created,
-					Model:   req.Model,
-					Choices: []oai.Choice{
-						{
-							Index: 0,
-							Delta: &oai.DeltaMessage{Content: &delta},
-						},
-					},
-				}); err != nil {
-					writeErrors.Add(1)
-					logger.Debug("SSE write error (delta)", "error", err)
-				}
+			if agentID == "" {
+				gotDelta.Store(true)
 			}
-
+			render.delta(agentID, d.MessageID, d.DeltaContent)
 		case *copilot.AssistantMessageData:
-			// Only send the full message if we never received deltas (fallback)
-			if !gotDelta.Load() && d.Content != "" {
-				content := d.Content
-				if err := sse.WriteEvent(oai.ChatCompletionChunk{
-					ID:      completionID,
-					Object:  "chat.completion.chunk",
-					Created: created,
-					Model:   req.Model,
-					Choices: []oai.Choice{
-						{
-							Index: 0,
-							Delta: &oai.DeltaMessage{Content: &content},
-						},
-					},
-				}); err != nil {
-					writeErrors.Add(1)
-					logger.Debug("SSE write error (message)", "error", err)
-				}
-			}
-
+			render.message(agentID, d.MessageID, d.Content)
+		case *copilot.SubagentStartedData:
+			render.subStarted(agentID, d.AgentDisplayName, d.AgentDescription)
+		case *copilot.SubagentCompletedData:
+			render.subCompleted(agentID)
+		case *copilot.SubagentFailedData:
+			render.subFailed(d.AgentDisplayName, d.Error)
 		case *copilot.SessionIdleData:
+			if agentID != "" {
+				return
+			}
+			render.flushAll()
+			if render.needsContinue() && continues < maxContinues {
+				continues++
+				logger.Info("auto-continue: sub-agents ran without main-agent synthesis; nudging",
+					"continues", continues, "main_chars_since_sub", render.mainCharsSinceSub)
+				emit("\n\n_Synthesizing results…_\n\n")
+				select {
+				case continueCh <- struct{}{}:
+				default:
+				}
+				return
+			}
 			state.finish()
 		}
 	})
 	defer unsubscribe()
+
+	// Heartbeat: SSE comments keep the connection warm while sub-agent output
+	// is buffered (no deltas reach the client), so idle timeouts on ingresses
+	// or clients do not cut the stream. Clients ignore comment lines.
+	hbStop := make(chan struct{})
+	defer close(hbStop)
+	go func() {
+		t := time.NewTicker(heartbeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-hbStop:
+				return
+			case <-t.C:
+				mu.Lock()
+				if finished {
+					mu.Unlock()
+					return
+				}
+				if time.Since(time.Unix(0, lastWrite.Load())) >= heartbeat {
+					if err := sse.WriteComment("keepalive"); err != nil {
+						writeErrors.Add(1)
+						logger.Debug("SSE heartbeat error", "error", err)
+					} else {
+						lastWrite.Store(time.Now().UnixNano())
+					}
+				}
+				mu.Unlock()
+			}
+		}
+	}()
 
 	_, err = session.Send(ctx, copilot.MessageOptions{
 		Prompt:      prompt,
 		Attachments: attachments,
 	})
 	if err != nil {
+		mu.Lock()
+		defer mu.Unlock()
+		finished = true
 		if state.failResponse(ctx, w, sse, req, start, logger) {
 			return
 		}
@@ -369,20 +443,69 @@ func handleStreaming(ctx context.Context, w http.ResponseWriter, client chatClie
 		return
 	}
 
-	// Wait for completion or context cancellation
-	select {
-	case <-state.done:
-		if state.failResponse(ctx, w, sse, req, start, logger) {
+	// Bound the request by inactivity, not wall-clock time: a long but active
+	// agentic run (deep reasoning driving several sub-agents) must not be cut
+	// off, while a stalled one still ends. streamAbsoluteMax is a final
+	// ceiling. Both end the stream cleanly (dropdowns, final chunk, [DONE]).
+	absoluteDeadline := time.NewTimer(absoluteMax)
+	defer absoluteDeadline.Stop()
+	idleCheck := time.NewTicker(idleCheckEvery)
+	defer idleCheck.Stop()
+	finishOnTimeout := func(note, cause string) {
+		logger.Warn("streaming "+cause+" timeout reached",
+			"elapsed", time.Since(start).String(),
+			"got_delta", gotDelta.Load(),
+			"write_errors", writeErrors.Load(),
+		)
+		mu.Lock()
+		defer mu.Unlock()
+		if finishStream(note) {
+			metrics.RecordCompletion(req.Model, true, "timeout", time.Since(start))
+		}
+	}
+
+	for {
+		select {
+		case <-state.done:
+			mu.Lock()
+			defer mu.Unlock()
+			if state.failResponse(ctx, w, sse, req, start, logger) {
+				finished = true
+				return
+			}
+			if finishStream("") {
+				metrics.RecordCompletion(req.Model, true, "success", time.Since(start))
+			}
+			return
+		case <-continueCh:
+			_, cerr := session.Send(ctx, copilot.MessageOptions{
+				Prompt: "All research and sub-agent work above is complete. Using those results, write the full final answer for the user now. Do NOT start any new background or parallel agents — synthesize and respond directly in this message.",
+			})
+			if cerr != nil {
+				logger.Error("auto-continue send failed", "error", cerr)
+				mu.Lock()
+				finishStream("")
+				mu.Unlock()
+				metrics.RecordCompletion(req.Model, true, "success", time.Since(start))
+				return
+			}
+		case <-idleCheck.C:
+			if idle := time.Since(time.Unix(0, lastActivity.Load())); idle >= idleTimeout {
+				finishOnTimeout(fmt.Sprintf("Response ended early: the model was inactive for %s.", humanDuration(idleTimeout)), "idle")
+				return
+			}
+		case <-absoluteDeadline.C:
+			finishOnTimeout(fmt.Sprintf("Response ended: maximum duration (%s) reached.", humanDuration(absoluteMax)), "absolute")
+			return
+		case <-ctx.Done():
+			mu.Lock()
+			defer mu.Unlock()
+			if !finished {
+				finished = true
+				state.failResponse(ctx, w, sse, req, start, logger.With("got_delta", gotDelta.Load(), "write_errors", writeErrors.Load()))
+			}
 			return
 		}
-		metrics.RecordCompletion(req.Model, true, "success", time.Since(start))
-		_ = sse.WriteEvent(oai.ChatCompletionChunk{
-			ID: completionID, Object: "chat.completion.chunk", Created: created, Model: req.Model,
-			Choices: []oai.Choice{{Index: 0, Delta: &oai.DeltaMessage{}, FinishReason: oai.StringPtr("stop")}},
-		})
-		_ = sse.WriteDone()
-	case <-ctx.Done():
-		state.failResponse(ctx, w, sse, req, start, logger.With("got_delta", gotDelta.Load(), "write_errors", writeErrors.Load()))
 	}
 }
 

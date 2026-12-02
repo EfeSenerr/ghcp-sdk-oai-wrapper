@@ -132,10 +132,16 @@ func main() {
 	})
 	authMiddleware := middleware.Auth(cfg.APIKey, authExempt...)
 	srv := &http.Server{
-		Handler:      metrics.Middleware(trackRequests(authMiddleware(mux))),
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 10 * time.Minute, // Long timeout for streaming
-		IdleTimeout:  120 * time.Second,
+		Handler: metrics.Middleware(trackRequests(authMiddleware(mux))),
+		// No WriteTimeout: it is an absolute deadline for the whole response
+		// that writes and SSE heartbeats never extend, so it would cut long
+		// agentic streams mid-body (clients then see a truncated chunked
+		// response). Streams are bounded per request instead. ReadTimeout is
+		// also unset so large base64 attachments are not capped (body size is
+		// limited by http.MaxBytesReader); ReadHeaderTimeout guards against
+		// slow-header clients.
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// Start server

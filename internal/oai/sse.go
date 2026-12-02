@@ -71,6 +71,21 @@ func (s *SSEWriter) WriteDone() error {
 	return nil
 }
 
+// WriteComment writes an SSE comment line (": <text>"). Clients ignore comment
+// lines, so it serves as a keepalive during long quiet periods.
+func (s *SSEWriter) WriteComment(text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
+		return fmt.Errorf("SSE stream already completed")
+	}
+	if _, err := fmt.Fprintf(s.w, ": %s\n\n", text); err != nil {
+		return fmt.Errorf("write SSE comment: %w", err)
+	}
+	s.flusher.Flush()
+	return nil
+}
+
 // Close marks the stream finished without writing anything. Handlers defer it
 // so SDK callbacks that fire after the handler returns (unsubscribing does not
 // wait for in-flight callbacks) cannot touch a recycled ResponseWriter.
