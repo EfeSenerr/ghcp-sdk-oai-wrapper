@@ -292,3 +292,27 @@ func TestChatCompletions_ContextTier(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletions_IgnoreClientTools(t *testing.T) {
+	for _, ignore := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ignore=%t", ignore), func(t *testing.T) {
+			client := &reasoningTestClient{models: []copilot.ModelInfo{reasoningTestModel()}}
+			payload := map[string]any{
+				"model":    "reasoning-model",
+				"messages": []map[string]string{{"role": "user", "content": "search the web"}},
+				"tools":    reasoningTestTools(),
+			}
+			rec := httptest.NewRecorder()
+			ChatCompletions(client, nil, silentLogger(), WithIgnoreClientTools(ignore)).ServeHTTP(rec, reasoningTestRequest(t, payload))
+			if client.createCalls != 1 {
+				t.Fatalf("createCalls = %d, want 1", client.createCalls)
+			}
+			if ignore && len(client.tools) != 0 {
+				t.Errorf("client tools must be dropped, got %d", len(client.tools))
+			}
+			if !ignore && len(client.tools) != 1 {
+				t.Errorf("client tools must pass through, got %d", len(client.tools))
+			}
+		})
+	}
+}

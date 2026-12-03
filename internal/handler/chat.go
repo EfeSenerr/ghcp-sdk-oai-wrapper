@@ -34,7 +34,11 @@ type chatClient interface {
 // registry holds parked tool sessions for faithful OpenAI tool round-trips; it
 // may be nil when tool-calling is not needed (e.g. in tests exercising the
 // method guard).
-func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *slog.Logger) http.HandlerFunc {
+func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *slog.Logger, opts ...ChatOption) http.HandlerFunc {
+	var o chatOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			oai.WriteError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
@@ -46,6 +50,11 @@ func ChatCompletions(client chatClient, registry *ToolSessionRegistry, logger *s
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			oai.WriteError(w, http.StatusBadRequest, "invalid request body: "+err.Error(), "invalid_request_error")
 			return
+		}
+
+		if o.ignoreClientTools && len(req.Tools) > 0 {
+			logger.Debug("ignoring client tools; using Copilot built-in tools", "tools", len(req.Tools))
+			req.Tools = nil
 		}
 
 		req.Model = client.ResolveModel(req.Model)

@@ -117,7 +117,7 @@ func main() {
 		toolRegistry = handler.NewToolSessionRegistry(cfg.ToolSessionTTL, cfg.ToolSessionMaxParked, client.ReleaseSession, logger)
 		toolRegistry.StartGC(context.Background())
 		mux.HandleFunc("/healthz", handler.Health())
-		mux.HandleFunc("/v1/chat/completions", handler.ChatCompletions(client, toolRegistry, logger))
+		mux.HandleFunc("/v1/chat/completions", handler.ChatCompletions(client, toolRegistry, logger, handler.WithIgnoreClientTools(cfg.IgnoreClientTools)))
 		mux.HandleFunc("/v1/models", handler.Models(client, logger))
 		authExempt = []string{"/healthz", "/metrics"}
 	}

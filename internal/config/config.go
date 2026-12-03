@@ -43,6 +43,9 @@ type Config struct {
 	// ToolSessionMaxParked caps the number of concurrently parked tool sessions.
 	// When the cap is reached the oldest parked session is evicted.
 	ToolSessionMaxParked int
+	// IgnoreClientTools drops caller-declared OpenAI tools so requests always
+	// use Copilot's built-in tools and sub-agents (IGNORE_CLIENT_TOOLS=true).
+	IgnoreClientTools bool
 }
 
 // DefaultModel is the built-in fallback model: fast (sub-second time to first
@@ -65,6 +68,7 @@ func Load() *Config {
 		DefaultModel:         envOrDefault("DEFAULT_MODEL", DefaultModel),
 		ToolSessionTTL:       envDurationOrDefault("TOOL_SESSION_TTL", 10*time.Minute),
 		ToolSessionMaxParked: envIntOrDefault("TOOL_SESSION_MAX_PARKED", 256),
+		IgnoreClientTools:    os.Getenv("IGNORE_CLIENT_TOOLS") == "true",
 	}
 }
 

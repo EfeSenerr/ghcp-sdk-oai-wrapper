@@ -8,6 +8,21 @@ import (
 	"github.com/olohmann/ghcp-sdk-oai-wrapper/internal/oai"
 )
 
+type chatOptions struct {
+	ignoreClientTools bool
+}
+
+// ChatOption configures the ChatCompletions handler.
+type ChatOption func(*chatOptions)
+
+// WithIgnoreClientTools drops caller-declared OpenAI tools so every request
+// runs on Copilot's built-in tools (web fetch, shell, sub-agents) instead of
+// the tool-calling passthrough. Useful for clients such as Open WebUI that
+// attach their own tool set to every chat.
+func WithIgnoreClientTools(ignore bool) ChatOption {
+	return func(o *chatOptions) { o.ignoreClientTools = ignore }
+}
+
 // requestHasTools reports whether the OpenAI request declares any tools.
 func requestHasTools(req *oai.ChatCompletionRequest) bool {
 	return len(req.Tools) > 0
